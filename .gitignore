@@ -1,0 +1,16 @@
+.deps/
+build*/
+out/
+.vs/
+.idea/
+.vscode/
+*.user
+*.log
+*.pcap*
+*.dmp
+__pycache__/
+*.zip
+*.exe
+*.dll
+captures/
+local/

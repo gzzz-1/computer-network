@@ -1,0 +1,5 @@
+add_library(bupt_core STATIC CallService.cpp ../media/Media.cpp)
+target_include_directories(bupt_core PUBLIC ..)
+target_link_libraries(bupt_core PRIVATE pjsua2)
+target_compile_features(bupt_core PUBLIC cxx_std_17)
+target_compile_options(bupt_core PRIVATE -Wall -Wextra)
