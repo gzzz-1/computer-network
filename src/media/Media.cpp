@@ -1,4 +1,10 @@
 #include "Media.h"
+#include <pjmedia-codec/config.h>
+#include <pjmedia-videodev/config.h>
+
+#if !PJMEDIA_HAS_VIDEO || !PJMEDIA_HAS_VPX_CODEC || !PJMEDIA_VIDEO_DEV_HAS_SDL || !PJMEDIA_VIDEO_DEV_HAS_DSHOW
+#error "Required video features missing. Run scripts/build.ps1 with the pinned Windows dependencies."
+#endif
 
 namespace bupt {
 static pj::VideoWindowHandle handle(std::uintptr_t id) {
@@ -44,6 +50,9 @@ void Media::camera(pj::Call& call, bool enabled, Windows windows, int cameraId) 
     if (windows.preview) op.window = handle(windows.preview);
     next->start(op);
     try {
+        if (windows.preview && next->getVideoWindow().getInfo().winHandle.handle.window
+                != reinterpret_cast<void*>(windows.preview))
+            throw std::runtime_error("preview window binding mismatch");
         call.vidSetStream(PJSUA_CALL_VID_STRM_START_TRANSMIT, param);
     } catch (...) {
         next->stop();
@@ -69,7 +78,11 @@ void Media::connect(pj::Call& call, const pj::CallInfo& info, Session& session,
     for (auto m : info.media) {
         if (m.status != PJSUA_CALL_MEDIA_ACTIVE || m.type != PJMEDIA_TYPE_VIDEO) continue;
         if (m.videoIncomingWindowId >= 0 && m.videoIncomingWindowId != remoteId) {
-            if (windows.remote) m.videoWindow.setWindow(handle(windows.remote));
+            if (windows.remote) {
+                m.videoWindow.setWindow(handle(windows.remote));
+                if (m.videoWindow.getInfo().winHandle.handle.window != reinterpret_cast<void*>(windows.remote))
+                    throw std::runtime_error("remote window binding mismatch");
+            }
             if (!hidden) m.videoWindow.Show(true);
             remoteId = m.videoIncomingWindowId;
         }

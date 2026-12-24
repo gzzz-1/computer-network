@@ -4,7 +4,7 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
-#include <iomanip>
+#include "VideoPanel.h"
 
 using namespace bupt;
 namespace {
@@ -38,11 +38,13 @@ void devices(ICallService& client) {
 }
 const char* commands = "voice sip:IP:port | video sip:IP:port | answer | reject | cancel | hangup\n"
     "mute | unmute | camera-on | camera-off | devices | select MIC SPEAKER CAMERA | status | quit";
-void command(ICallService& client, const std::string& line) {
+void command(ICallService& client, const std::string& line, VideoPanel* panel, bool hidden) {
     std::istringstream input(line);
     std::string cmd, arg;
     input >> cmd >> arg;
     auto id = client.current().id;
+    if (panel && (cmd == "video" || (cmd == "answer" && client.current().mode == Mode::Video)))
+        client.bindWindows(panel->open(hidden));
     if (cmd == "voice" || cmd == "video") client.dial(arg,cmd == "voice" ? Mode::Voice : Mode::Video);
     else if (cmd == "answer") client.answer(id);
     else if (cmd == "reject") client.reject(id);
@@ -66,14 +68,15 @@ struct Inbox {
 } // namespace
 int main(int argc, char** argv) try {
     Config cfg;
-    bool listOnly = false;
+    bool listOnly = false, panelMode = false;
     for (int i = 1; i < argc; ++i) {
         std::string key = argv[i];
         if (key == "--test-media") cfg.testMedia = true;
+        else if (key == "--panel") panelMode = true;
         else if (key == "--devices") listOnly = true;
         else if (key == "--help") {
             std::cout << "bupt-call [--bind IPv4] [--port N] [--rtp EVEN] [--timeout SECONDS] "
-                         "[--devices] [--test-media]\n" << commands << std::endl;
+                         "[--devices] [--test-media] [--panel]\n" << commands << std::endl;
             return 0;
         } else if (++i >= argc) throw std::invalid_argument("missing option value");
         else if (key == "--bind") cfg.localIp = argv[i];
@@ -82,6 +85,7 @@ int main(int argc, char** argv) try {
         else if (key == "--timeout") cfg.timeoutSeconds = number(argv[i]);
         else throw std::invalid_argument("unknown option: " + key);
     }
+    VideoPanel panel;
     auto client = createCallService(cfg);
     if (listOnly) { devices(*client); return 0; }
 
@@ -107,7 +111,7 @@ int main(int argc, char** argv) try {
                 inbox.lines.pop_front();
             }
             if (line == "quit") break;
-            command(*client,line);
+            command(*client,line,panelMode ? &panel : nullptr,cfg.testMedia);
         } catch (const std::exception& e) { std::cout << "ERROR " << e.what() << std::endl; }
     }
     reader.join();

@@ -43,7 +43,7 @@ class Service final : public ICallService {
     pj::Endpoint ep;
     Media media;
     Line account;
-    pj::AccountConfig settings;
+    std::optional<pj::AccountConfig> settings;
     std::unique_ptr<Connection> call;
     Session session;
     CallId counter = 0;
@@ -108,7 +108,7 @@ class Service final : public ICallService {
         if (info.state == PJSIP_INV_STATE_CONFIRMED && !session.connected) {
             session.connected = nowMs();
             refresh = true;
-            notify(State::Connected);
+            session.state = State::Connected;
         } else if (info.state == PJSIP_INV_STATE_EARLY && !session.incoming
                    && session.status == 180 && session.state != State::Ringing) {
             notify(State::Ringing);
@@ -158,11 +158,12 @@ class Service final : public ICallService {
             camera = found->id;
         } else {
             auto& audio = ep.audDevManager();
-            if (mic >= 0 || config.microphone >= 0) audio.setCaptureDev(mic);
+            if (mic >= 0 || config.microphone >= 0)
+                audio.setCaptureDev(mic < 0 ? PJMEDIA_AUD_DEFAULT_CAPTURE_DEV : mic);
             if (speaker >= 0 || config.speaker >= 0)
                 audio.setPlaybackDev(speaker < 0 ? PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV : speaker);
         }
-        settings.videoConfig.defaultCaptureDevice = camera;
+        settings->videoConfig.defaultCaptureDevice = camera;
         config.microphone = mic;
         config.speaker = speaker;
         config.camera = camera;
@@ -188,18 +189,20 @@ public:
         pj::TransportConfig sip;
         sip.port = cfg.sipPort;
         sip.boundAddress = sip.publicAddress = cfg.localIp;
-        settings.sipConfig.transportId = ep.transportCreate(PJSIP_TRANSPORT_UDP,sip);
+        // AccountConfig 从已初始化的 UA 继承会话定时器等默认值。
+        settings.emplace();
+        settings->sipConfig.transportId = ep.transportCreate(PJSIP_TRANSPORT_UDP,sip);
         ep.libStart();
-        settings.idUri = "sip:bupt@" + cfg.localIp + ":" + std::to_string(cfg.sipPort);
-        auto& rtp = settings.mediaConfig.transportConfig;
+        settings->idUri = "sip:bupt@" + cfg.localIp + ":" + std::to_string(cfg.sipPort);
+        auto& rtp = settings->mediaConfig.transportConfig;
         rtp.port = cfg.rtpBase;
         rtp.portRange = 32;
         rtp.boundAddress = rtp.publicAddress = cfg.localIp;
-        settings.videoConfig.autoShowIncoming = false;
-        settings.videoConfig.autoTransmitOutgoing = false;
-        settings.videoConfig.windowFlags = PJMEDIA_VID_DEV_WND_BORDER | PJMEDIA_VID_DEV_WND_RESIZABLE;
+        settings->videoConfig.autoShowIncoming = false;
+        settings->videoConfig.autoTransmitOutgoing = false;
+        settings->videoConfig.windowFlags = PJMEDIA_VID_DEV_WND_BORDER | PJMEDIA_VID_DEV_WND_RESIZABLE;
         applyDevices(cfg.microphone,cfg.speaker,cfg.camera);
-        account.create(settings);
+        account.create(*settings);
         notify(State::Idle);
     }
     ~Service() override {
@@ -231,7 +234,7 @@ public:
     }
     void selectDevices(int mic,int speaker,int camera) override {
         if (call || config.testMedia) throw std::logic_error("devices locked");
-        checked([&]{ applyDevices(mic,speaker,camera); account.modify(settings); });
+        checked([&]{ applyDevices(mic,speaker,camera); account.modify(*settings); });
     }
     void bindWindows(Windows w) override {
         if (call && session.state != State::Incoming) throw std::logic_error("windows already bound");
@@ -301,8 +304,8 @@ public:
                 refresh = false;
                 attempt([&]{
                     media.connect(*call,call->getInfo(),session,windows,config.camera);
-                    notify(State::Connected);
                 });
+                notify(State::Connected);
             }
             if (Clock::now() >= nextStats) {
                 nextStats = Clock::now() + 1s;
