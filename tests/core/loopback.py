@@ -7,7 +7,10 @@ import subprocess
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+PORTABLE = (HERE / "bupt-call.exe").is_file()
+ROOT = HERE if PORTABLE else HERE.parent.parent
+DEFAULT_EXE = HERE / "bupt-call.exe" if PORTABLE else ROOT / "build-win/bin/bupt-call.exe"
 
 
 class Client:
@@ -15,7 +18,7 @@ class Client:
         self.log = folder / ("endpoint-%s.log" % sip)
         self.lines = []
         self.uri = "sip:127.0.0.1:%s" % sip
-        self.proc = subprocess.Popen([str(exe), "--test-media", "--panel", "--port", str(sip),
+        self.proc = subprocess.Popen([str(exe.resolve()), "--test-media", "--panel", "--port", str(sip),
                                       "--rtp", str(rtp), "--timeout", "5" if sip == 15060 else "9"],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
@@ -109,7 +112,7 @@ def scenario(a, b, action):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exe", type=Path, default=ROOT / "build-win/bin/bupt-call.exe")
+    parser.add_argument("--exe", type=Path, default=DEFAULT_EXE)
     parser.add_argument("--output", type=Path, default=ROOT / "captures/loopback")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
