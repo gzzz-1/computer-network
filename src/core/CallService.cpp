@@ -1,6 +1,7 @@
 #include "api/ICallService.h"
 #include "core/Protocol.h"
 #include "media/Media.h"
+#include "media/FrameRenderer.h"
 #include <utility>
 
 namespace bupt {
@@ -40,6 +41,7 @@ class Service final : public ICallService {
     friend struct Connection;
     std::vector<Event> events;
     Config config;
+    FrameRenderer renderer; // 生命周期覆盖 Endpoint 的注册和销毁
     pj::Endpoint ep;
     Media media;
     Line account;
@@ -85,7 +87,9 @@ class Service final : public ICallService {
         }
         call = std::make_unique<Connection>(account,slot);
         auto info = call->getInfo();
-        begin(info.remVideoCount ? Mode::Video : Mode::Voice, true, info.remoteUri);
+        // 直连时 From 可能省略非默认端口，回拨应选用对方的 Contact。
+        begin(info.remVideoCount ? Mode::Video : Mode::Voice, true,
+              info.remoteContact.empty() ? info.remoteUri : info.remoteContact);
         session.sipId = info.callIdString;
         notify(State::Incoming);
         pj::CallOpParam op;
@@ -120,6 +124,7 @@ class Service final : public ICallService {
         refresh = false;
         attempt([&]{ media.reset(); });
         call.reset();
+        renderer.bind({});
         windows = {};
         notify(State::Ended);
         session = {};
@@ -163,13 +168,14 @@ class Service final : public ICallService {
             if (speaker >= 0 || config.speaker >= 0)
                 audio.setPlaybackDev(speaker < 0 ? PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV : speaker);
         }
+        media.configureVideo(camera);
         settings->videoConfig.defaultCaptureDevice = camera;
         config.microphone = mic;
         config.speaker = speaker;
         config.camera = camera;
     }
 public:
-    explicit Service(const Config& cfg) : config(cfg), media(ep,cfg.testMedia), account(*this) {
+    explicit Service(const Config& cfg) : config(cfg), media(ep,cfg.testMedia && !cfg.showTestVideo), account(*this) {
         if (!validIp(cfg.localIp) || (cfg.testMedia && cfg.localIp != "127.0.0.1")
             || !cfg.sipPort || cfg.sipPort > 65535 || !cfg.timeoutSeconds || cfg.timeoutSeconds > 3600
             || cfg.rtpBase < 1024 || cfg.rtpBase > 65480 || cfg.rtpBase % 2
@@ -179,7 +185,7 @@ public:
         pj::EpConfig opt;
         opt.uaConfig.threadCnt = 0;
         opt.uaConfig.mainThreadOnly = true;
-        opt.uaConfig.userAgent = "BUPT-Talk/0.1";
+        opt.uaConfig.userAgent = "BUPT-Talk/1.0.1";
         opt.medConfig.noVad = cfg.testMedia;
         opt.medConfig.sndAutoCloseTime = 1;
         opt.logConfig.level = opt.logConfig.consoleLevel = 4;
@@ -193,11 +199,21 @@ public:
         settings.emplace();
         settings->sipConfig.transportId = ep.transportCreate(PJSIP_TRANSPORT_UDP,sip);
         ep.libStart();
+        if (cfg.frameVideo) {
+            renderer.install();
+            settings->videoConfig.defaultRenderDevice = renderer.remoteId;
+            media.previewRenderer = renderer.localId;
+        }
         settings->idUri = "sip:bupt@" + cfg.localIp + ":" + std::to_string(cfg.sipPort);
         auto& rtp = settings->mediaConfig.transportConfig;
         rtp.port = cfg.rtpBase;
         rtp.portRange = 32;
         rtp.boundAddress = rtp.publicAddress = cfg.localIp;
+        // 单个高清关键帧可能超过默认的 64 KiB。为突发分片预留收发空间。
+        rtp.sockOptParams.sockOpts.emplace_back(pj_SOL_SOCKET(),pj_SO_RCVBUF(),1024*1024);
+        rtp.sockOptParams.sockOpts.emplace_back(pj_SOL_SOCKET(),pj_SO_SNDBUF(),1024*1024);
+        // 首帧之后再补一帧，后续由 RTCP PLI 按需请求，减少启动时连续大帧。
+        settings->videoConfig.startKeyframeCount = 2;
         settings->videoConfig.autoShowIncoming = false;
         settings->videoConfig.autoTransmitOutgoing = false;
         settings->videoConfig.windowFlags = PJMEDIA_VID_DEV_WND_BORDER | PJMEDIA_VID_DEV_WND_RESIZABLE;
@@ -238,6 +254,10 @@ public:
     }
     void bindWindows(Windows w) override {
         if (call && session.state != State::Incoming) throw std::logic_error("windows already bound");
+        if (config.frameVideo) {
+            if (!w.localFrames || !w.remoteFrames) throw std::invalid_argument("missing video sinks");
+            renderer.bind(w);
+        }
         windows = w;
     }
     CallId dial(const std::string& uri, Mode mode) override {

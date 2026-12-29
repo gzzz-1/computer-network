@@ -17,14 +17,22 @@ struct Config {
     unsigned sipPort = 5060, rtpBase = 4000, timeoutSeconds = 35;
     int microphone = -1, speaker = -1, camera = -1; // -1 表示系统默认
     bool testMedia = false; // 仅限回环地址，使用空声卡和色条
+    bool frameVideo = false; // 桌面端通过内存帧绘制视频
+    bool showTestVideo = false; // Qt 自测显示色条，命令行自动化仍使用隐藏窗口
 };
 struct Device {
     int id;
     std::string name, driver;
     bool input, output, video;
 };
+// 媒体线程只在回调期间持有像素。接收方须复制数据，不能在这里操作窗口。
+struct VideoSink {
+    virtual ~VideoSink() = default;
+    virtual void present(const std::uint8_t* bgra, unsigned width, unsigned height) = 0;
+};
 struct Windows {
-    std::uintptr_t preview = 0, remote = 0; // QWidget::winId()，0 使用 SDL 独立窗口
+    std::uintptr_t preview = 0, remote = 0; // 命令行 SDL 面板
+    std::shared_ptr<VideoSink> localFrames{}, remoteFrames{}; // 桌面端每次通话单独绑定
 };
 struct Session {
     CallId id = 0;
@@ -46,6 +54,10 @@ struct Stats {
     std::string medium, codec, direction;
     unsigned txPackets, rxPackets, txBytes, rxBytes, rxLost;
     std::optional<double> lossPercent, jitterMs;
+    unsigned localWidth = 0, localHeight = 0, remoteWidth = 0, remoteHeight = 0;
+    unsigned txUpdates = 0, rxUpdates = 0, reordered = 0, duplicates = 0;
+    std::optional<double> rttMs = {};
+    unsigned sendWidth = 0, sendHeight = 0, targetBps = 0;
 };
 struct Failure { CallId id; std::string message; };
 using Event = std::variant<Session, Signal, Stats, Failure>;

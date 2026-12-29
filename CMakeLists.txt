@@ -14,11 +14,22 @@ set(PJMEDIA_WITH_VIDEO ON CACHE BOOL "")
 set(PJMEDIA_WITH_VIDEODEV_SDL ON CACHE BOOL "")
 set(PJMEDIA_WITH_VIDEODEV_DSHOW ON CACHE BOOL "")
 set(PJMEDIA_WITH_VPX_CODEC ON CACHE BOOL "")
+# Keep optional Qt tools out of PJPROJECT's dependency discovery.
+if(OpenSSL_DIR MATCHES "/.deps/qt/")
+    unset(OpenSSL_DIR CACHE)
+    unset(SRTP_WITH_OPENSSL CACHE)
+endif()
 add_subdirectory("${DEPS}/pjproject-2.18" pj EXCLUDE_FROM_ALL)
 enable_testing()
 add_subdirectory(src/core)
 add_executable(bupt-call tools/console.cpp)
 target_link_libraries(bupt-call PRIVATE bupt_core)
+# 测试专用桩仅链接到回环程序，桌面端始终使用实际的设备与网络。
+add_executable(video-motion-test EXCLUDE_FROM_ALL tests/core/VideoMotion.cpp)
+target_link_libraries(video-motion-test PRIVATE bupt_core pjsua2)
+target_link_options(video-motion-test PRIVATE
+    -Wl,--wrap=pjmedia_vid_dev_get_info -Wl,--wrap=pjsua_vid_dev_get_info
+    -Wl,--wrap=pjmedia_vid_dev_stream_get_frame -Wl,--wrap=pj_ioqueue_sendto)
 add_executable(protocol-test tests/core/protocol.cpp)
 target_include_directories(protocol-test PRIVATE src)
 add_test(NAME protocol COMMAND protocol-test)
@@ -28,3 +39,9 @@ foreach(dll IN ITEMS "${SDL_ROOT}/bin/SDL2.dll" "${DEPS}/ucrt64/bin/libvpx-1.dll
         "${DEPS}/mingw64/bin/libwinpthread-1.dll")
     file(COPY "${dll}" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endforeach()
+
+option(BUPT_GUI "Build the Qt desktop client" OFF)
+if(BUPT_GUI)
+    list(PREPEND CMAKE_PREFIX_PATH "${DEPS}/qt/ucrt64")
+    add_subdirectory(src/ui)
+endif()
