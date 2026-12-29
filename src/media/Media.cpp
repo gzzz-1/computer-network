@@ -1,4 +1,5 @@
 #include "Media.h"
+#include <cmath>
 #include <pjmedia-codec/config.h>
 #include <pjmedia-videodev/config.h>
 
@@ -12,6 +13,50 @@ static pj::VideoWindowHandle handle(std::uintptr_t id) {
     win.type = PJMEDIA_VID_DEV_HWND_TYPE_WINDOWS;
     win.handle.window = reinterpret_cast<void*>(id);
     return win;
+}
+
+void Media::configureVideo(int cameraId) {
+    captureFormat.reset();
+    // 按设备原生尺寸编码，避免把 4:3 预览裁成旧版默认的 720×480。
+    try {
+        const auto dev = ep.vidDevManager().getDevInfo(cameraId);
+        if (dev.driver=="Colorbar") {
+            pj::MediaFormatVideo bars;
+            bars.init(PJMEDIA_FORMAT_I420,1280,720,30,1);
+            captureFormat = bars;
+        } else {
+            for (auto fmt : dev.fmt) {
+                if (fmt.id!=PJMEDIA_FORMAT_I420 && fmt.id!=PJMEDIA_FORMAT_YUY2 &&
+                    fmt.id!=PJMEDIA_FORMAT_RGB24) continue;
+                if (!fmt.width || !fmt.height || fmt.width>1280 || fmt.height>720 ||
+                    fmt.width%2 || fmt.height%2 || fmt.fpsDenum<=0) continue;
+                const int fps = std::min(30,int(std::lround(double(fmt.fpsNum)/fmt.fpsDenum)));
+                if (fps<15) continue;
+                fmt.fpsNum = fps;
+                fmt.fpsDenum = 1;
+                auto score = [](const auto& f) {
+                    return std::make_pair(f.width*f.height,f.fpsNum);
+                };
+                if (!captureFormat || score(fmt)>score(*captureFormat)) captureFormat = fmt;
+            }
+        }
+    } catch (const pj::Error&) {
+        // 无可用摄像头时仍可接听语音。
+    }
+    const unsigned width = captureFormat ? captureFormat->width : 640;
+    const unsigned height = captureFormat ? captureFormat->height : 480;
+    const int fps = captureFormat ? captureFormat->fpsNum : 25;
+    // maxBps 也会成为 SDP 的 b=TIAS。VGA 端仍可接收完整的高清码流。
+    constexpr unsigned hdBps = 2500000;
+    const unsigned bitrate = width*height>640*480 ? hdBps : 1200000;
+    for (const auto& codec : ep.videoCodecEnum2()) {
+        if (codec.codecId.find("VP8/")!=0 && codec.codecId.find("VP9/")!=0) continue;
+        auto params = ep.getVideoCodecParam(codec.codecId);
+        params.encFmt.init(params.encFmt.id,width,height,fps,1,bitrate,hdBps);
+        // 720p 对应 80 × 45 个 16×16 宏块。接收能力独立于本机摄像头。
+        params.decFmtp = {{"max-fr","30"},{"max-fs","3600"}};
+        ep.setVideoCodecParam(codec.codecId,params);
+    }
 }
 
 void Media::stopPreview() {
@@ -48,7 +93,16 @@ void Media::camera(pj::Call& call, bool enabled, Windows windows, int cameraId) 
     op.show = !hidden;
     op.windowFlags = PJMEDIA_VID_DEV_WND_BORDER | PJMEDIA_VID_DEV_WND_RESIZABLE;
     if (windows.preview) op.window = handle(windows.preview);
-    next->start(op);
+    op.rendId = previewRenderer;
+    if (captureFormat) op.format = *captureFormat;
+    try {
+        next->start(op);
+    } catch (const pj::Error&) {
+        if (!captureFormat) throw;
+        // 驱动可能枚举出当前 USB 带宽下无法打开的格式。
+        op.format = pj::VideoPreviewOpParam().format;
+        next->start(op);
+    }
     try {
         if (windows.preview && next->getVideoWindow().getInfo().winHandle.handle.window
                 != reinterpret_cast<void*>(windows.preview))
@@ -83,7 +137,7 @@ void Media::connect(pj::Call& call, const pj::CallInfo& info, Session& session,
                 if (m.videoWindow.getInfo().winHandle.handle.window != reinterpret_cast<void*>(windows.remote))
                     throw std::runtime_error("remote window binding mismatch");
             }
-            if (!hidden) m.videoWindow.Show(true);
+            if (!hidden && !windows.remoteFrames) m.videoWindow.Show(true);
             remoteId = m.videoIncomingWindowId;
         }
         if ((m.dir & PJMEDIA_DIR_ENCODING) && videoIndex < 0) {
@@ -117,7 +171,11 @@ void Media::sample(pj::Call& call, CallId id, std::vector<Event>& events) {
         row.duplicates = rx.dup;
         if (stats.rttUsec.n > 0) row.rttMs = stats.rttUsec.mean / 1000.0;
         if (m.type == PJMEDIA_TYPE_VIDEO) {
-            // 预览和解码图像可以有不同的宽高比，按实际媒体端口的格式显示。
+            const auto& enc = stream.vidCodecParam.encFmt;
+            row.sendWidth = enc.width;
+            row.sendHeight = enc.height;
+            row.targetBps = enc.avgBps;
+            // 摄像头、发送编码和接收解码的尺寸可以不同。
             try {
                 if (preview) {
                     const auto local = preview->getVideoMedia().getPortInfo().format;

@@ -24,6 +24,12 @@ enable_testing()
 add_subdirectory(src/core)
 add_executable(bupt-call tools/console.cpp)
 target_link_libraries(bupt-call PRIVATE bupt_core)
+# 测试专用桩仅链接到回环程序，桌面端始终使用实际的设备与网络。
+add_executable(video-motion-test EXCLUDE_FROM_ALL tests/core/VideoMotion.cpp)
+target_link_libraries(video-motion-test PRIVATE bupt_core pjsua2)
+target_link_options(video-motion-test PRIVATE
+    -Wl,--wrap=pjmedia_vid_dev_get_info -Wl,--wrap=pjsua_vid_dev_get_info
+    -Wl,--wrap=pjmedia_vid_dev_stream_get_frame -Wl,--wrap=pj_ioqueue_sendto)
 add_executable(protocol-test tests/core/protocol.cpp)
 target_include_directories(protocol-test PRIVATE src)
 add_test(NAME protocol COMMAND protocol-test)

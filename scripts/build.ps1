@@ -85,6 +85,7 @@ try {
     try {
         $env:Path = "$drive\.deps\mingw64\bin;$oldPath"
         $targets = @('bupt-call','pjsua','protocol-test')
+        if ($Loopback) { $targets += 'video-motion-test' }
         $withQt = 'OFF'
         if ($Gui) {
             $withQt = 'ON'
@@ -124,6 +125,8 @@ if ($Loopback) {
     if ($LASTEXITCODE -ne 0) { throw 'Packet analysis tests failed' }
     & $Python (Join-Path $root 'tests\core\loopback.py')
     if ($LASTEXITCODE -ne 0) { throw 'Loopback test failed' }
+    & $Python (Join-Path $root 'tests/core/video_motion.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Video motion test failed' }
 }
 if ($Package) {
     & $Python (Join-Path $root 'packaging\package.py')

@@ -40,9 +40,9 @@ function Invoke-TalkControl($app,[string]$id) {
     Start-Sleep -Milliseconds 250
 }
 try {
-    if (Get-Process -Name BUPT-Talk -ErrorAction SilentlyContinue) {
-        throw 'Close the running BUPT Talk before the isolated package test.'
-    }
+    $demos=Get-CimInstance Win32_Process -Filter "Name='BUPT-Talk.exe'" |
+        Where-Object { $_.CommandLine -match '--demo-[ab]\b' }
+    if ($demos) { throw 'Close both self-test windows before the package test.' }
     $env:Path="$env:SystemRoot\System32;$env:SystemRoot"
     $env:QT_PLUGIN_PATH=''
     $env:QT_QPA_PLATFORM_PLUGIN_PATH=''

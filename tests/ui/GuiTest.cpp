@@ -29,12 +29,13 @@ class QtCalls final : public QObject {
     bool full=qEnvironmentVariableIsSet("BUPT_MEASURE");
     bool colored(const QPixmap& shot,const char* view) {
         const auto widget=obj<QWidget>(view);
-        const auto origin=widget->mapTo(w.get(),QPoint(0,0));
+        const auto size=QSize(1280,720).scaled(widget->size(),Qt::KeepAspectRatio);
+        const auto origin=widget->mapTo(w.get(),widget->rect().center()-QRect(QPoint(),size).center());
         const auto img=shot.toImage();
         for(int y:{12,50,88}) {
             int colors=0;
             for(int x=0;x<8;++x) {
-                auto pos=origin+QPoint((2*x+1)*widget->width()/16, y*widget->height()/100);
+                auto pos=origin+QPoint((2*x+1)*size.width()/16, y*size.height()/100);
                 auto color=img.pixelColor(pos*shot.devicePixelRatio());
                 if(color.value()>100 && color.saturation()>120) ++colors;
             }
@@ -42,9 +43,29 @@ class QtCalls final : public QObject {
         }
         return true;
     }
+    static bool marker(QWidget* view) {
+        const auto image=view->grab().toImage();
+        const auto size=QSize(1280,720).scaled(image.size(),Qt::KeepAspectRatio);
+        // 色条源在最右侧黑条内闪烁一个 8×8 白点。这里只读白点中心。
+        const int x=(image.width()-size.width())/2+size.width()*340/352;
+        const int y=(image.height()-size.height())/2+size.height()*12/288;
+        return image.pixelColor(x,y).value()>120;
+    }
+    void checkMotion() {
+        auto* local=obj<QWidget>("localVideo");
+        auto* remote=obj<QWidget>("remoteVideo");
+        const bool a=marker(local), b=marker(remote);
+        QTRY_VERIFY_WITH_TIMEOUT(marker(local)!=a,2500);
+        QTRY_VERIFY_WITH_TIMEOUT(marker(remote)!=b,2500);
+        QTRY_VERIFY_WITH_TIMEOUT(marker(local)==a,2500);
+        QTRY_VERIFY_WITH_TIMEOUT(marker(remote)==b,2500);
+        QCOMPARE(w->session().state,State::Connected);
+        qInfo() << "Both markers changed and returned on" << w->screen()->name()
+                << "DPR" << w->devicePixelRatioF() << "geometry" << w->geometry();
+    }
     void checkBars(const QString& name) {
         QTest::qWait(500);
-        auto shot=w->screen()->grabWindow(w->winId());
+        auto shot=w->grab();
         QVERIFY(!shot.isNull());
         QVERIFY(shot.save(dir+"/"+name+".png"));
         QVERIFY2(colored(shot,"localVideo"),"Local preview is missing or cropped");
@@ -284,15 +305,21 @@ private slots:
         QVERIFY(w->session().cameraOn);
         auto* local=obj<QWidget>("localVideo");
         auto* remote=obj<QWidget>("remoteVideo");
-        QVERIFY(local->isVisible() && remote->isVisible() && local->winId()!=remote->winId());
+        QVERIFY(local->isVisible() && remote->isVisible());
+        QVERIFY(!local->testAttribute(Qt::WA_NativeWindow) && !remote->testAttribute(Qt::WA_NativeWindow));
         QTest::qWait(full?13000:2100);
         save("video");
+        checkMotion();
         press("liveQuality");
         save("quality");
+        auto* details=obj<QLabel>("streamInfo");
+        QVERIFY2(details->text().contains("发送 1280×720") && details->text().contains("接收 1280×720"),
+                 qPrintable(details->text()));
         auto* panel=w->findChild<QualityView*>();
         QString err;
         QVERIFY2(panel->exportTo(dir+"/video.csv",err),qPrintable(err));
-        QVERIFY(read(dir+"/video.csv").contains("video,") || read(dir+"/video.csv").contains("\"video\""));
+        QVERIFY(read(dir+"/video.csv").contains("\"video\""));
+        QVERIFY(read(dir+"/video.csv").contains("\"1280\",\"720\",\"2500000\""));
         QVERIFY(obj<QLabel>("metric0")->text()!="—");
         press("backToCall");
         checkBars("return");
@@ -302,7 +329,24 @@ private slots:
         checkBars("restore");
         w->resize(941,693);
         checkBars("resized");
+        checkMotion();
+        const auto initial=w->geometry();
+        auto screens=QGuiApplication::screens();
+        if (screens.size()>1) screens.append(screens.front());
+        int step=0;
+        for (auto* screen:screens) {
+            w->move(screen->availableGeometry().center()-w->rect().center());
+            QTRY_COMPARE(w->screen(),screen);
+            checkBars("display-"+QString::number(step++));
+            checkMotion();
+        }
+        w->showMinimized();
+        QTest::qWait(250);
+        w->showNormal();
+        w->setGeometry(initial);
         w->resize(1060,752);
+        checkBars("restored-window");
+        checkMotion();
         press("end"); awaitEnd();
     }
     void videoIncoming() {
@@ -313,6 +357,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(w->session().state,State::Connected,10000);
         QTRY_VERIFY_WITH_TIMEOUT(media("video") && media("audio"),8000);
         checkBars("second-video");
+        checkMotion();
         send("hangup"); awaitEnd();
         QTest::qWait(3200);
         save("recent");

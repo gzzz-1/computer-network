@@ -10,7 +10,7 @@
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
     app.setApplicationName("BUPT Talk");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion("1.0.1");
     talk::installTheme();
     QCommandLineParser parser;
     parser.addHelpOption(); parser.addVersionOption();

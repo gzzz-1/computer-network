@@ -9,10 +9,10 @@
 | PJSIP / PJPROJECT | [2.18 源码](https://github.com/pjsip/pjproject/tree/2.18) | PJSUA2、SIP、SDP、RTP/RTCP、PJMEDIA、DirectShow、WMME |
 | MinGW-w64 | [WinLibs GCC 15.2.0、MinGW-w64 13.0.0 UCRT r3](https://github.com/brechtsanders/winlibs_mingw/releases/tag/15.2.0posix-13.0.0-ucrt-r3) | x64 POSIX SEH 编译器，内附 CMake 4.1.2 |
 | Ninja | [1.13.1 Windows](https://github.com/ninja-build/ninja/releases/tag/v1.13.1) | 使用支持 UTF-8 路径的官方构建程序 |
-| SDL2 | [2.32.10 MinGW](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10) | 本地预览与远端画面 |
+| SDL2 | [2.32.10 MinGW](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10) | 命令行视频面板、PJMEDIA 运行依赖 |
 | libvpx | [MSYS2 UCRT64 1.17.0-1](https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libvpx-1.17.0-1-any.pkg.tar.zst) | VP8 视频编解码 |
 
-视频路径采用 DirectShow 采集、PJMEDIA 处理、libvpx 编解码、SDL2 显示。与课件中的 FFmpeg 示例相比，本构建直接启用 PJSIP 的 VPX 后端，关闭 FFmpeg 依赖。音频由 WMME 连接设备，最终格式由 SDP 协商决定。PJSIP、SDL、libvpx 及工具链分别保留各自的许可，随包提供第三方材料时应一并保留相应声明。
+视频路径采用 DirectShow 采集、PJMEDIA 处理、libvpx 编解码，桌面端由 Qt 直接绘制两路视频。与课件中的 FFmpeg 示例相比，本构建直接启用 PJSIP 的 VPX 后端，关闭 FFmpeg 依赖。音频由 WMME 连接设备，最终格式由 SDP 协商决定。PJSIP、SDL、libvpx 及工具链分别保留各自的许可，随包提供第三方材料时应一并保留相应声明。
 
 ## 图形客户端依赖
 
@@ -41,7 +41,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 ### 离线复现
 
-1. 解压 `BUPT-Talk-1.0.0-source.zip`，进入包含 `build-gui.cmd` 的目录。
+1. 解压 `BUPT-Talk-1.0.1-source.zip`，进入包含 `build-gui.cmd` 的目录。
 2. 在这个目录内直接解压 `BUPT-Talk-1.0.0-dependencies.zip`。确认存在 `.deps/gcc.zip`、`ninja.zip`、`pj.zip`、`sdl.zip`、`vpx.tar.zst`、`python.zip` 和 `.deps/qt-pkgs/` 中的全部文件。不要把依赖额外套一层目录，保留原压缩包。
 3. 关闭自测窗口和正在运行的开发版，执行上面的离线命令。`-Offline` 禁止下载，缺失或损坏的包会显示文件名。不要跨机器复用 `build-win`、`.deps/build-drive.txt` 或解压后的工具链。
 
@@ -50,11 +50,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 | 产物 | 用途 |
 |---|---|
 | `build-win/gui/BUPT-Talk.exe` | 开发版图形客户端，构建目录里还有测试依赖 |
-| `out/BUPT-Talk-1.0.0-Windows-x64.zip` | 换机使用的独立运行包 |
+| `out/BUPT-Talk-1.0.1-Windows-x64.zip` | 换机使用的独立运行包 |
 | `build-win/src/core/libbupt_core.a` | 通信核心静态库 |
 | `build-win/bin/bupt-call.exe` | 组内控制台，保留旁边五个 DLL |
 | `build-win/bin/pjsua.exe` | 上游参考程序 |
 | `build-win/bin/protocol-test.exe` | SIP 地址与信令解析测试 |
+| `out/video-motion` | `-Loopback` 的双 720p、720p 对 480p 和连续丢失三个分片后的恢复日志 |
 | `out/ui-results.txt` | Qt Test 的逐项结果 |
 | `out/gui-test` 或 `out/measurement` | 联调截图、日志和 CSV，后者还包含本机 PDU 记录 |
 
@@ -62,8 +63,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 ```powershell
 # 解压后复测最终包。此例将压缩包解到 out\portable 目录。
-Expand-Archive -LiteralPath .\out\BUPT-Talk-1.0.0-Windows-x64.zip -DestinationPath .\out\portable
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\ui\portable.ps1 -Folder .\out\portable\BUPT-Talk-1.0.0-Windows-x64
+Expand-Archive -LiteralPath .\out\BUPT-Talk-1.0.1-Windows-x64.zip -DestinationPath .\out\portable
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\ui\portable.ps1 -Folder .\out\portable\BUPT-Talk-1.0.1-Windows-x64
 ```
 
 `portable.ps1` 使用 Windows UI Automation 操作两个自测窗口，暂时清空本次进程的 SDK 和插件搜索路径，检查语音、视频、媒体按钮、网络质量、记录及信令。执行前需有可交互桌面，测试期间让窗口保持可见。测试会写入自测配置的本地记录。

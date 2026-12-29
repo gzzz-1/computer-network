@@ -13,7 +13,7 @@ HERE = ROOT / "packaging"
 OUT = ROOT / "out"
 GUI = ROOT / "build-win/gui"
 DEPS = ROOT / ".deps"
-NAME = "BUPT-Talk-1.0.0-Windows-x64"
+NAME = "BUPT-Talk-1.0.1-Windows-x64"
 
 
 def checksum(path):

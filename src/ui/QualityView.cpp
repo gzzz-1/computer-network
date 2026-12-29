@@ -114,6 +114,8 @@ QualityView::QualityView() {
     inner->addWidget(graph,1);
     inner->addWidget(rule());
     codec=label({},"bold");
+    codec->setObjectName("streamInfo");
+    codec->setWordWrap(true);
     packetTotals=label({},"muted");
     inner->addWidget(codec); inner->addWidget(packetTotals);
     body->addWidget(content);
@@ -165,15 +167,22 @@ void QualityView::refresh() {
     rates[0]->setText(fmt(point.up)); rates[1]->setText(fmt(point.down));
     rates[2]->setText(fmt(s.lossPercent,2)); rates[3]->setText(fmt(s.jitterMs,2));
     graph->setSeries(list);
-    codec->setText(QString("%1   /   %2      ·      %3 个样本      ·      RTCP 往返时延  %4 ms")
-        .arg(from(s.codec),from(s.direction)).arg(list.size()).arg(fmt(s.rttMs,2)));
+    QString details = QString("%1 / %2   ·   %3 个样本   ·   RTT %4 ms")
+        .arg(from(s.codec),from(s.direction)).arg(list.size()).arg(fmt(s.rttMs,2));
+    if (s.medium=="video") {
+        details += QString("   ·   发送 %1×%2").arg(s.sendWidth).arg(s.sendHeight);
+        if (s.remoteWidth && s.remoteHeight && s.rxPackets)
+            details += QString("   ·   接收 %1×%2").arg(s.remoteWidth).arg(s.remoteHeight);
+    }
+    codec->setText(details);
     packetTotals->setText(QString("累计发送  %1 包      接收  %2 包      丢失  %3 包      采样时间  %4")
         .arg(s.txPackets).arg(s.rxPackets).arg(s.rxLost).arg(when(s.timestamp,true).right(12)));
 }
 bool QualityView::exportTo(const QString& path, QString& error) const {
     QList<QStringList> rows={{"Call-ID","Unix ms","medium","codec","direction","txPackets","rxPackets","txBytes",
         "rxBytes","rxLost","lossPercent","jitterMs","txKbitSec","rxKbitSec","rttMs","txUpdates",
-        "rxUpdates","reordered","duplicates","localWidth","localHeight","remoteWidth","remoteHeight"}};
+        "rxUpdates","reordered","duplicates","localWidth","localHeight","remoteWidth","remoteHeight",
+        "sendWidth","sendHeight","targetBps"}};
     for (const auto& list:streams) for(const auto& p:list) {
         const auto& s=p.stats;
         rows << QStringList{from(call.sipId),QString::number(s.timestamp),from(s.medium),from(s.codec),from(s.direction),
@@ -181,7 +190,8 @@ bool QualityView::exportTo(const QString& path, QString& error) const {
             QString::number(s.rxLost),fmt(s.lossPercent,5,{}),fmt(s.jitterMs,4,{}),fmt(p.up,4,{}),fmt(p.down,4,{}),
             fmt(s.rttMs,4,{}),QString::number(s.txUpdates),QString::number(s.rxUpdates),QString::number(s.reordered),
             QString::number(s.duplicates),QString::number(s.localWidth),QString::number(s.localHeight),
-            QString::number(s.remoteWidth),QString::number(s.remoteHeight)};
+            QString::number(s.remoteWidth),QString::number(s.remoteHeight),QString::number(s.sendWidth),
+            QString::number(s.sendHeight),QString::number(s.targetBps)};
     }
     if(rows.size()==1) {error="无媒体样本";return false;}
     return writeCsv(path,rows,error);

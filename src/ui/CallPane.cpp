@@ -2,62 +2,69 @@
 #include <QDateTime>
 #include <QPainter>
 #include <cmath>
-#include <qt_windows.h>
+#include <mutex>
+#include <utility>
 
 namespace talk {
-// SDL 在原生窗口上安装消息处理器。用独立子窗口隔开 Qt 的布局和 SDL 的渲染。
+// 每路只保留最新帧。窗口拖动、切屏或暂时隐藏时，媒体线程不用等待界面。
+class LatestFrame final : public VideoSink {
+    std::mutex mutex;
+    QImage pending;
+public:
+    void present(const std::uint8_t* data, unsigned w, unsigned h) override {
+        auto image = QImage(data,int(w),int(h),int(w*4),QImage::Format_RGB32).copy();
+        std::lock_guard<std::mutex> lock(mutex);
+        pending.swap(image);
+    }
+    QImage take() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::exchange(pending,QImage{});
+    }
+};
+
 class VideoSurface final : public QWidget {
-    HWND view=nullptr;
+    std::shared_ptr<LatestFrame> frames;
+    QImage current;
+    QTimer refresh;
+    void pull() {
+        if (!frames) return;
+        auto image = frames->take();
+        if (!image.isNull()) {
+            current.swap(image);
+            update();
+        }
+    }
 public:
     VideoSurface() {
-        setAttribute(Qt::WA_NativeWindow);
-        setAttribute(Qt::WA_NoSystemBackground);
+        setAttribute(Qt::WA_OpaquePaintEvent);
         setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
-    }
-    std::uintptr_t handle() {
-        if(!view) {
-            view=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS,
-                0,0,1,1,reinterpret_cast<HWND>(winId()),nullptr,GetModuleHandleW(nullptr),nullptr);
-            sync(true);
-        }
-        return reinterpret_cast<std::uintptr_t>(view);
-    }
-    void sync(bool fresh=false) {
-        if (!view) return;
-        RECT area{};
-        GetClientRect(reinterpret_cast<HWND>(winId()),&area);
-        if(area.right<2 || area.bottom<2) return;
-        constexpr UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE;
-        if (fresh) SetWindowPos(view,nullptr,0,0,area.right-1,area.bottom,flags);
-        SetWindowPos(view,nullptr,0,0,area.right,area.bottom,flags);
-    }
-protected:
-    void resizeEvent(QResizeEvent*) override { sync(); }
-};
-class Viewport final : public QWidget {
-    VideoSurface* video;
-    QSize source = QSize(4,3);
-    void fit(bool reset) {
-        if (width()<4 || height()<4) return;
-        auto target = source.scaled(size(),Qt::KeepAspectRatio);
-        QRect r(QPoint(),target);
-        r.moveCenter(rect().center());
-        // SDL_CreateWindowFrom 初次绑定或重新开启预览后需收到一次真实尺寸变化。
-        video->setGeometry(r);
-        if (reset) video->sync(true);
-    }
-protected:
-    void resizeEvent(QResizeEvent*) override { fit(false); }
-    void showEvent(QShowEvent*) override { fit(true); }
-public:
-    explicit Viewport(VideoSurface* window) : video(window) {
-        window->setParent(this);
         setMinimumSize(120,90);
+        refresh.setInterval(16);
+        connect(&refresh,&QTimer::timeout,this,[this]{pull();});
     }
-    void aspect(unsigned w, unsigned h) {
-        if (w && h && QSize(w,h)!=source) { source=QSize(w,h); fit(false); }
+    std::shared_ptr<VideoSink> prepare() {
+        current = {};
+        frames = std::make_shared<LatestFrame>();
+        return frames;
     }
-    void reset() { QTimer::singleShot(75,this,[this]{fit(true);}); }
+    void clear(bool detach) {
+        current = {};
+        if (detach) frames.reset();
+        else if (frames) frames->take();
+        update();
+    }
+protected:
+    void showEvent(QShowEvent*) override { pull(); refresh.start(); }
+    void hideEvent(QHideEvent*) override { refresh.stop(); }
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.fillRect(rect(),QColor("#1a1e3d"));
+        if (current.isNull()) return;
+        QRect target(QPoint(),current.size().scaled(size(),Qt::KeepAspectRatio));
+        target.moveCenter(rect().center());
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(target,current);
+    }
 };
 
 // Decorative waiting indicator. The diagnostics page shows measured rates.
@@ -132,7 +139,7 @@ CallPane::CallPane() {
     remote->setObjectName("remoteVideo");
     auto* left=column(nullptr,0,10);
     auto* right=column(nullptr,0,10);
-    left->addWidget(farView=new Viewport(remote),1); right->addWidget(nearView=new Viewport(local),1);
+    left->addWidget(remote,1); right->addWidget(local,1);
     auto* remoteTitle=label("对方画面");
     cameraText=label("本地预览");
     for(auto* text : {remoteTitle,cameraText}) {
@@ -171,8 +178,7 @@ CallPane::CallPane() {
     });
 }
 Windows CallPane::prepare() {
-    // Create both HWNDs on the GUI thread. Keep the same widgets across calls.
-    return {local->handle(),remote->handle()};
+    return {0,0,local->prepare(),remote->prepare()};
 }
 void CallPane::lock(bool busy) {
     bool active=call.state==State::Connected;
@@ -184,8 +190,12 @@ void CallPane::lock(bool busy) {
 }
 void CallPane::showSession(const Session& s, const QString& title, bool test) {
     if (call.id!=s.id || call.started!=s.started) showIssue({});
-    bool restarted = s.cameraOn && !call.cameraOn;
-    bool joined = s.connected && !call.connected;
+    if (s.state==State::Ended || s.state==State::Idle) {
+        local->clear(true);
+        remote->clear(true);
+    } else if (call.cameraOn && !s.cameraOn) {
+        local->clear(false);
+    }
     call=s;
     bool active=s.state==State::Connected;
     bool incoming=s.state==State::Incoming;
@@ -201,8 +211,6 @@ void CallPane::showSession(const Session& s, const QString& title, bool test) {
     if (viewing) {
         cameraText->setText(s.cameraOn?"本地预览":"摄像头已关闭");
         local->setVisible(s.cameraOn);
-        if (joined) farView->reset();
-        if (joined || restarted) nearView->reset();
     }
     if (s.state==State::Idle) local->show();
     accept->setVisible(incoming);
@@ -215,11 +223,6 @@ void CallPane::showSession(const Session& s, const QString& title, bool test) {
     clock->setVisible(s.connected!=0);
     updateClock();
     lock(false);
-}
-void CallPane::fitVideo(const Stats& s) {
-    if (s.id!=call.id || s.medium!="video") return;
-    nearView->aspect(s.localWidth,s.localHeight);
-    farView->aspect(s.remoteWidth,s.remoteHeight);
 }
 void CallPane::updateClock() {
     if (call.connected) clock->setText(duration(QDateTime::currentMSecsSinceEpoch()-call.connected));

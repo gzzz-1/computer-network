@@ -126,7 +126,6 @@ void MainWindow::handle(const Events& batch) {
         else if (auto* e=std::get_if<Signal>(&event)) log->add(*e);
         else if (auto* m=std::get_if<Stats>(&event)) {
             quality->add(*m);
-            conversation->fitVideo(*m);
         }
         else if (auto* f=std::get_if<Failure>(&event)) {
             auto message=errorText(from(f->message));

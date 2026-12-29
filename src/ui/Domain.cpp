@@ -16,6 +16,7 @@ Config Profile::config() const {
     c.rtpBase = rtp;
     c.testMedia = test;
     c.showTestVideo = test;
+    c.frameVideo = true;
     c.microphone = mic;
     c.speaker = speaker;
     c.camera = camera;
