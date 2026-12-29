@@ -1,50 +1,38 @@
-# BUPT Talk · 通信与媒体
+# BUPT Talk
 
-两台 Windows x64 电脑通过局域网 IPv4 地址直接发起 SIP 呼叫。`bupt_core` 是供 Qt 调用的 C++17 库，`bupt-call.exe` 是可以独立联调的命令行客户端，附双画面监视窗口。正式 Qt 拨号页、联系人、通话记录及最终打包由 B 整合。
+在同一局域网内，两台 Windows x64 电脑可以直接用 SIP 地址互拨语音或视频。桌面客户端提供双画面、静音与摄像头控制、设备选择、联系人、通话记录、SIP 消息筛选，以及音视频分流统计与 CSV 导出。
 
-**已解压测试包**时，双击 `start.cmd`，选择并输入本机局域网 IPv4。另一台电脑同样启动后，按下文互拨。要在一台电脑上自动自测，可双击 `selftest.cmd`，需要 Python 3.7 或以上版本。测试包中不包含编译器。源代码仓库中的两个启动脚本位于 `scripts` 子目录。
+## 运行客户端
 
-## 先跑一次本机测试
+完整解压 `BUPT-Talk-1.0.0-Windows-x64.zip`，保留全部子目录。运行包自带 Qt、SQLite 插件和媒体运行库。
 
-在仓库根目录打开 PowerShell。已有编译产物时可直接执行第二条命令。
+- **一台电脑**　双击 `双窗口自测.cmd`。等两个窗口都显示就绪，在 A 端点“视频通话”，在 B 端点“接听”。两边的本地预览和远端画面都应出现色条。打开“网络质量”，等十几秒再导出数据。自测使用空声卡和测试视频源。
+- **两台电脑**　分别运行 `BUPT-Talk.exe`，在“设置”选择互通的局域网 IPv4、麦克风、扬声器和摄像头。复制首页紫色区域的本机 SIP 地址给对方。在输入框填入对方地址，例如 `sip:192.168.1.101:5060`，选择语音或视频。接通后互相确认声音和实时动作，再换方向拨打。
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-python .\tests\core\loopback.py
-```
+客户端同时管理一通电话，采用 IPv4 UDP 直连。默认 SIP 端口 5060，媒体从 4000 开始。请使用可信且允许设备互访的实验网。当前版本不含注册服务器、加密传输或跨 NAT 穿透。
 
-第一条命令在项目目录内下载校验依赖、编译并运行单元测试。第二条命令需要 Python 3.7+，只连接本机的两个进程，用空声卡和色条代替真人音视频。通过时输出 7 个场景的 `PASS` 和 `PASS clean shutdown`。查看设备可运行 `.\build-win\bin\bupt-call.exe --devices`。
+## 从源码构建
 
-## 在两台电脑上互拨
-
-把 `build-win/bin` 中的 `bupt-call.exe` 和旁边的五个 DLL 放进同一文件夹，复制到另一台 Windows x64 电脑。也可使用本地生成的测试压缩包。双方在该文件夹打开 PowerShell，分别填入自己在同一个局域网中的实际 IPv4。示例中甲机为 `192.168.1.100`，乙机为 `192.168.1.101`。
+双击根目录的 `build-gui.cmd`，或在工程根目录打开 PowerShell 执行以下命令。第一次联网构建会校验并解压固定版本的依赖。已有离线依赖包时，先把里面的 `.deps` 解压到与 `CMakeLists.txt` 同级，再加 `-Offline`。
 
 ```powershell
-# 甲机
-.\bupt-call.exe --bind 192.168.1.100 --panel
-# 乙机
-.\bupt-call.exe --bind 192.168.1.101 --panel
+.\build-gui.cmd -UiTest -Loopback
 ```
 
-看到 `READY` 后，在甲机的程序里输入 `video sip:192.168.1.101:5060`，乙机看到 `Incoming` 后输入 `answer`。接通后双方分别说话、做动作。任意一方输入 `hangup`，等两端出现 `Idle` 后交换方向，再试一次 `voice`。不指定 `--bind` 时只监听本机回环地址。
+该命令编译桌面与命令行程序，执行协议、界面、分析脚本和双进程联调测试，生成 `out/BUPT-Talk-1.0.0-Windows-x64.zip`。开发版主程序位于 `build-win/gui/BUPT-Talk.exe`。图形测试需要已登录的 Windows 桌面，运行前请退出两个自测窗口。
 
-| 输入 | 作用 |
+## 工程与实验材料
+
+| 任务 | 入口 |
 |---|---|
-| `voice sip:对端IP:5060` 或 `video sip:对端IP:5060` | 呼出语音或视频，支持 `sip:用户名@IP:端口` |
-| `answer`、`reject` | 接听或拒绝来电 |
-| `cancel`、`hangup` | 主叫取消未接通的呼叫，或任一端挂断已接通的通话 |
-| `mute`、`unmute` | 关闭或恢复本端麦克风发送 |
-| `camera-off`、`camera-on` | 暂停或恢复本端视频采集和发送 |
-| `devices`、`select 1 3 0` | 先列举设备，空闲时按麦克风、扬声器、摄像头的顺序选择 ID，-1 为默认值 |
-| `status`、`quit` | 查看状态或退出 |
+| 启动、设备配置、记录和 CSV 导出 | [客户端使用说明](docs/usage.md) |
+| 工具链、依赖、离线构建、打包和换机检查 | [构建说明](docs/build.md) |
+| Qt 界面、异步调用与持久化 | [架构和接口](docs/integration.md) |
+| 使用 A 的命令行程序与开发版联调 | [命令行参考](docs/console.md) |
+| 核心版回环抓包、SIP 与 SDP | [组员 A 的独立实验记录](docs/report/sip-sdp.md) |
+| 集成版界面验证、RTP、RTCP 和等时长对比 | [组员 B 的实测记录](docs/report/media-tests.md) |
+| 双机演示顺序、抓包和结果登记 | [现场验收清单](docs/acceptance.md) |
 
-当前版本仅供可信实验局域网使用。SIP 与媒体通过 UDP 明文传输，没有服务器注册、身份验证和公网穿透。请勿把端口映射到公网。默认信令端口为 UDP 5060，媒体使用从 UDP 4000 开始的端口段，联调时两台机器都需允许该程序在相应的实验网络通信。
+`src/core` 与 `src/media` 封装 PJPROJECT。`src/ui` 在独立线程调用 `ICallService`，并在 Qt 主线程刷新控件。`src/storage` 使用本地 SQLite。`tests/ui` 和 `tests/core` 覆盖真实核心以及打包后的双窗口互拨。`packaging` 收集运行库与第三方许可。
 
-## 项目资料
-
-- [环境、构建、依赖来源与问题定位](docs/build.md)
-- [供 B 使用的接口及线程约定](docs/integration.md)
-- [A 部分报告草稿与实测包号](docs/report/sip-sdp.md)
-- [双机抓包操作、验收清单与答辩](docs/acceptance.md)
-
-原始抓包、设备日志、依赖及编译产物保留在本机，不随仓库公开。请用本组实际的双机测试结果完成报告。
+原始实验数据和依赖包由组内单独保存。Git 仓库仅跟踪源码、构建清单、测试程序和分析文档。
