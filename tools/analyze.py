@@ -6,19 +6,23 @@ import socket
 import struct
 
 
-def frames(f):
+def frames(f, timed=False):
     magic = f.read(4)
     if magic in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"):
         endian = "<" if magic[-1] == 0xa1 else ">"
+        resolution = 1e-9 if b"\x4d\x3c" in magic or b"\x3c\x4d" in magic else 1e-6
         link, = struct.unpack_from(endian + "I", f.read(20), 16)
         while True:
             header = f.read(16)
             if not header:
                 break
-            size, = struct.unpack_from(endian + "I", header, 8)
+            sec, fraction, size = struct.unpack_from(endian + "III", header)
             if size > 16 * 1024 * 1024:
                 raise ValueError("invalid PCAP record")
-            yield link, f.read(size)
+            frame = f.read(size)
+            if len(frame) != size:
+                raise ValueError("truncated PCAP record")
+            yield (link, frame, sec + fraction*resolution) if timed else (link, frame)
         return
     if magic != b"\x0a\x0d\x0d\x0a":
         raise ValueError("expected pcap or pcapng")
@@ -38,17 +42,47 @@ def frames(f):
         if len(body) != size-8 or body[-4:] != head[4:8]:
             raise ValueError("truncated pcapng block")
         if kind == 1:  # Interface Description Block
-            links.append(struct.unpack_from(endian + "H", body)[0])
+            unit, offset, pos = 1e-6, 0, 8
+            while pos + 4 <= len(body)-4:
+                code, count = struct.unpack_from(endian + "HH", body, pos)
+                pos += 4
+                if not code:
+                    break
+                if code == 9 and count == 1:
+                    value = body[pos]
+                    unit = (2. if value & 128 else 10.) ** -(value & 127)
+                elif code == 14 and count == 8:
+                    offset, = struct.unpack_from(endian + "q", body, pos)
+                pos += (count + 3) & ~3
+            links.append((struct.unpack_from(endian + "H", body)[0], unit, offset))
         elif kind in (2, 6):  # Packet Block or Enhanced Packet Block
             interface, = struct.unpack_from(endian + ("H" if kind == 2 else "I"), body)
             length, = struct.unpack_from(endian + "I", body, 12)
-            yield links[interface], body[20:20 + length]
+            link, unit, offset = links[interface]
+            hi, lo = struct.unpack_from(endian + "II", body, 4)
+            stamp = ((hi << 32) + lo) * unit + offset
+            yield (link, body[20:20 + length], stamp) if timed else (link, body[20:20 + length])
         elif kind == 3:  # Simple Packet Block
-            yield links[0], body[4:-4]
+            yield (links[0][0], body[4:-4], None) if timed else (links[0][0], body[4:-4])
 
 
 def udp(link, frame):
+    if link == 252:  # Wireshark Upper PDU, as recorded by the Qt loopback test
+        fields, pos = {}, 0
+        while pos+4 <= len(frame):
+            tag, length = struct.unpack_from("!HH", frame, pos)
+            pos += 4
+            if tag == 0:
+                break
+            fields[tag] = frame[pos:pos+length]
+            pos += length
+        if any(len(fields.get(k,b"")) != 4 for k in (20,21,24,25,26)) or fields[24] != b"\0\0\0\3":
+            return
+        return ((socket.inet_ntoa(fields[20]), int.from_bytes(fields[25],"big")),
+                (socket.inet_ntoa(fields[21]), int.from_bytes(fields[26],"big")), frame[pos:])
     if link == 1:  # Ethernet, including VLANs
+        if len(frame) < 14:
+            return
         pos = 14
         while frame[pos-2:pos] in (b"\x81\x00", b"\x88\xa8"):
             pos += 4
@@ -67,6 +101,8 @@ def udp(link, frame):
     if off < 20 or len(ip) < off + 8:
         return
     src, dst, size = struct.unpack_from("!HHH", ip, off)
+    if size < 8 or off + size > len(ip):
+        return
     return (socket.inet_ntoa(ip[12:16]), src), (socket.inet_ntoa(ip[16:20]), dst), ip[off+8:off+size]
 
 

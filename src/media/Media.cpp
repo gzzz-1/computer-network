@@ -111,6 +111,28 @@ void Media::sample(pj::Call& call, CallId id, std::vector<Event>& events) {
         double expected = double(rx.pkt) + rx.loss;
         if (expected > 0) row.lossPercent = 100.0 * rx.loss / expected;
         if (rx.jitterUsec.n > 0) row.jitterMs = rx.jitterUsec.mean / 1000.0;
+        row.txUpdates = tx.updateCount;
+        row.rxUpdates = rx.updateCount;
+        row.reordered = rx.reorder;
+        row.duplicates = rx.dup;
+        if (stats.rttUsec.n > 0) row.rttMs = stats.rttUsec.mean / 1000.0;
+        if (m.type == PJMEDIA_TYPE_VIDEO) {
+            // 预览和解码图像可以有不同的宽高比，按实际媒体端口的格式显示。
+            try {
+                if (preview) {
+                    const auto local = preview->getVideoMedia().getPortInfo().format;
+                    row.localWidth = local.width;
+                    row.localHeight = local.height;
+                }
+                if (m.dir & PJMEDIA_DIR_DECODING) {
+                    const auto remote = call.getDecodingVideoMedia(m.index).getPortInfo().format;
+                    row.remoteWidth = remote.width;
+                    row.remoteHeight = remote.height;
+                }
+            } catch (const pj::Error&) {
+                // 切换设备时格式可能暂时不可用，保留本轮 RTP 统计。
+            }
+        }
         events.emplace_back(row);
     }
 }

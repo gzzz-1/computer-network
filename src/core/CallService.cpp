@@ -85,7 +85,9 @@ class Service final : public ICallService {
         }
         call = std::make_unique<Connection>(account,slot);
         auto info = call->getInfo();
-        begin(info.remVideoCount ? Mode::Video : Mode::Voice, true, info.remoteUri);
+        // 直连时 From 可能省略非默认端口，回拨应选用对方的 Contact。
+        begin(info.remVideoCount ? Mode::Video : Mode::Voice, true,
+              info.remoteContact.empty() ? info.remoteUri : info.remoteContact);
         session.sipId = info.callIdString;
         notify(State::Incoming);
         pj::CallOpParam op;
@@ -169,7 +171,7 @@ class Service final : public ICallService {
         config.camera = camera;
     }
 public:
-    explicit Service(const Config& cfg) : config(cfg), media(ep,cfg.testMedia), account(*this) {
+    explicit Service(const Config& cfg) : config(cfg), media(ep,cfg.testMedia && !cfg.showTestVideo), account(*this) {
         if (!validIp(cfg.localIp) || (cfg.testMedia && cfg.localIp != "127.0.0.1")
             || !cfg.sipPort || cfg.sipPort > 65535 || !cfg.timeoutSeconds || cfg.timeoutSeconds > 3600
             || cfg.rtpBase < 1024 || cfg.rtpBase > 65480 || cfg.rtpBase % 2
@@ -179,7 +181,7 @@ public:
         pj::EpConfig opt;
         opt.uaConfig.threadCnt = 0;
         opt.uaConfig.mainThreadOnly = true;
-        opt.uaConfig.userAgent = "BUPT-Talk/0.1";
+        opt.uaConfig.userAgent = "BUPT-Talk/1.0.0";
         opt.medConfig.noVad = cfg.testMedia;
         opt.medConfig.sndAutoCloseTime = 1;
         opt.logConfig.level = opt.logConfig.consoleLevel = 4;

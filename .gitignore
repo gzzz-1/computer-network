@@ -14,3 +14,7 @@ __pycache__/
 *.dll
 captures/
 local/
+*.sqlite*
+*.db
+*.db-*
+*.user.*
