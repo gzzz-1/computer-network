@@ -1,5 +1,7 @@
 @echo off
 setlocal
+rem Use Windows PowerShell's modules even when launched by PowerShell 7.
+set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 pushd "%~dp0"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build.ps1" -Package %*
 set "result=%errorlevel%"
